@@ -207,7 +207,9 @@ foreach(_target crypto ssl)
         set_target_properties(${_target} PROPERTIES OUTPUT_NAME "lib${_target}")
     endif()
 
-    target_compile_options(${_target} PRIVATE $<$<C_COMPILER_ID:MSVC>:/wd4090>)
+    target_compile_options(${_target} PRIVATE
+        $<$<C_COMPILER_ID:MSVC>:/wd4090 /wd4133 /wd4244 /wd4267 /wd4319 /wd4334>
+        $<$<C_COMPILER_ID:AppleClang,Clang>:-Wno-shorten-64-to-32>)
 endforeach()
 
 add_library(OpenSSL::Crypto ALIAS crypto)
