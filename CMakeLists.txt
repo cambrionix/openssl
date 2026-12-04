@@ -212,6 +212,10 @@ foreach(_target crypto ssl)
         $<$<C_COMPILER_ID:AppleClang,Clang>:-Wno-shorten-64-to-32>)
 endforeach()
 
+if(CMAKE_GENERATOR STREQUAL "Xcode")
+    set_target_properties(crypto ssl PROPERTIES STATIC_LIBRARY_OPTIONS "-no_warning_for_no_symbols")
+endif()
+
 add_library(OpenSSL::Crypto ALIAS crypto)
 add_library(OpenSSL::SSL ALIAS ssl)
 

@@ -152,7 +152,7 @@ static int run(void)
         goto end;
     }
 
-    group = SSL_group_to_name(client, SSL_get_negotiated_group(client));
+    group = SSL_group_to_name(client, (int)SSL_get_negotiated_group(client));
     printf("%s %s\n", SSL_get_version(client), group != NULL ? group : "(none)");
     if (group == NULL || strcmp(group, "X25519MLKEM768") != 0) {
         ok = fail("negotiated group is not X25519MLKEM768");
