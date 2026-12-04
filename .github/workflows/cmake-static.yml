@@ -1,0 +1,105 @@
+name: CMake static build
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows x64 ${{ matrix.config }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [Debug, Release]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -A x64 -DCMAKE_C_FLAGS="/W3 /WX /utf-8"
+      - name: Build
+        run: cmake --build build --config ${{ matrix.config }} --parallel
+      - name: Check runtime library
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
+          $expected = if ("${{ matrix.config }}" -eq "Debug") { "LIBCMTD" } else { "LIBCMT" }
+          foreach ($lib in "libcrypto", "libssl") {
+            $out = & $dumpbin.FullName /directives "build\${{ matrix.config }}\$lib.lib" | Out-String
+            if ($out -notmatch "/DEFAULTLIB:`"?$expected`"?\s") { Write-Error "$lib.lib does not use $expected"; exit 1 }
+            if ($out -match "/DEFAULTLIB:`"?MSVCRTD?`"?\s") { Write-Error "$lib.lib references the DLL runtime"; exit 1 }
+          }
+      - name: Test
+        run: ctest --test-dir build -C ${{ matrix.config }} --output-on-failure -V
+
+  macos:
+    name: macOS universal ${{ matrix.config }}
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [Debug, Release]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: >
+          cmake -S . -B build -G Xcode
+          -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+          -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
+          -DCMAKE_C_FLAGS="-Wall -Werror"
+      - name: Build
+        run: cmake --build build --config ${{ matrix.config }} --parallel
+      - name: Check architectures and deployment target
+        run: |
+          for lib in build/${{ matrix.config }}/libcrypto.a build/${{ matrix.config }}/libssl.a; do
+            lipo "$lib" -verify_arch arm64 x86_64
+          done
+          vtool -show-build build/${{ matrix.config }}/openssl_cmake_tls_test | grep -E "minos 12\.0"
+      - name: Test
+        run: ctest --test-dir build -C ${{ matrix.config }} --output-on-failure -V
+
+  linux:
+    name: Linux ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: x86_64
+            runner: ubuntu-24.04
+            args: ""
+          - name: aarch64
+            runner: ubuntu-24.04-arm
+            args: ""
+          - name: armhf
+            runner: ubuntu-24.04
+            args: -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/arm-linux-gnueabihf.cmake
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install cross toolchain
+        if: matrix.name == 'armhf'
+        run: sudo apt-get update && sudo apt-get install -y gcc-arm-linux-gnueabihf libc6-dev-armhf-cross qemu-user
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS="-Wall -Werror" ${{ matrix.args }}
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Test
+        run: ctest --test-dir build --output-on-failure -V
+
+  generated:
+    name: Generated files are current
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Regenerate
+        run: perl cmake/update-generated.pl
+      - name: Check for differences
+        run: git diff --exit-code
